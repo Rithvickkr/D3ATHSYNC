@@ -1,0 +1,23 @@
+{
+  "name": "d3athsync",
+  "private": true,
+  "description": "D3ATHSYNC: 1v1 AR deathmatch in the browser (monorepo)",
+  "workspaces": [
+    "packages/shared",
+    "apps/server",
+    "apps/web"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run build -w @d3athsync/shared && npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run build -w @d3athsync/shared && npm run test --workspaces --if-present",
+    "dev:server": "npm run dev -w @d3athsync/server",
+    "dev:web": "npm run dev -w @d3athsync/web",
+    "dev:lan": "npm run dev:lan -w @d3athsync/web"
+  },
+  "engines": {
+    "node": ">=20.11"
+  },
+  "license": "MIT"
+}

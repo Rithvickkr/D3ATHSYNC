@@ -1,0 +1,30 @@
+{
+  "name": "@d3athsync/server",
+  "version": "2.1.0",
+  "private": true,
+  "description": "Real-time multiplayer server for the D3ATHSYNC AR deathmatch game",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "prebuild": "npm run build --prefix ../../packages/shared",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/index.js",
+    "dev": "npm run build --prefix ../../packages/shared && tsx watch src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test --test-concurrency=1 \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@d3athsync/shared": "*",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.8",
+    "socket.io-client": "^4.8.4",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}

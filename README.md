@@ -40,30 +40,28 @@ body or legs, and a real-time server keeps score.
 
 ## 🧱 Repository layout
 
-This repo ties the two parts together as git submodules:
+One repo, three npm workspaces:
 
-| Path | Repo | What it is |
+| Path | Package | What it is |
 |---|---|---|
-| `frontend/` | [Ar-deathmatch-frontend](https://github.com/Rithvickkr/Ar-deathmatch-frontend) | Next.js app: camera, pose tracking, UI |
-| `backend/` | [Ar-Deathmatch-server](https://github.com/Rithvickkr/Ar-Deathmatch-server) | Node.js + Socket.IO game server |
+| `apps/web/` | `@d3athsync/web` | Next.js app: camera, pose tracking, UI |
+| `apps/server/` | `@d3athsync/server` | TypeScript Node.js + Socket.IO game server |
+| `packages/shared/` | `@d3athsync/shared` | Weapons, message types, zod schemas and hit detection, used by both |
 
-```bash
-git clone --recurse-submodules https://github.com/Rithvickkr/D3ATHSYNC.git
-```
+The web app and server used to live in separate repos ([Ar-deathmatch-frontend](https://github.com/Rithvickkr/Ar-deathmatch-frontend),
+[Ar-Deathmatch-server](https://github.com/Rithvickkr/Ar-Deathmatch-server)); their full history was imported here.
 
 ## 🚀 Running locally
 
-```bash
-# 1. Game server (http://localhost:3001)
-cd backend/ar-deathmatch-backend
-npm install
-npm start
+Requires Node.js 20.11 or newer.
 
-# 2. Web app (http://localhost:3000)
-cd frontend
-npm install
-echo NEXT_PUBLIC_SERVER_URL=http://localhost:3001 > .env.local
-npm run dev
+```bash
+npm install                 # installs every workspace
+npm run dev:server          # game server on http://localhost:3001 (restarts on changes)
+
+# in a second terminal
+echo NEXT_PUBLIC_SERVER_URL=http://localhost:3001 > apps/web/.env.local
+npm run dev:web             # web app on http://localhost:3000
 ```
 
 Open two browser tabs to play against yourself (each tab is a separate player).
@@ -72,21 +70,32 @@ Open two browser tabs to play against yourself (each tab is a separate player).
 It serves the app *and* proxies the game server behind one https address, so there's only one certificate to accept:
 
 ```bash
-cd frontend
+cd apps/web
 mkdir certificates   # one-time: self-signed cert for your laptop's Wi-Fi IP (replace 192.168.1.42)
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout certificates/dev-key.pem -out certificates/dev-cert.pem \
   -subj "/CN=D3ATHSYNC local dev" -addext "subjectAltName=IP:192.168.1.42,IP:127.0.0.1,DNS:localhost"
+cd ../..
 npm run dev:lan      # prints the https://<ip>:3000 address to open on every device
 ```
 
-(Keep the game server running with `npm start` in `backend/ar-deathmatch-backend`. Set `PORT=3443 npm run dev:lan` if 3000 is taken.)
+(Keep `npm run dev:server` running too. Use `PORT=3443 npm run dev:lan` if port 3000 is taken.)
 
-## ☁️ Deploying
+### Checks
 
-- **Server:** any Node host (Render, Railway, Fly…). Start command `npm start`, set `PORT` if needed. Set
-  `ALLOWED_ORIGINS` to your web app's URL(s), comma-separated. `*.vercel.app` previews of this project, localhost and LAN
-  addresses are allowed by default.
-- **Web app:** Vercel/Netlify. Set `NEXT_PUBLIC_SERVER_URL` to the server URL.
+```bash
+npm run typecheck    # all workspaces
+npm run lint
+npm test             # shared hit-detection tests + server integration tests
+npm run build        # shared → server (dist/) → web (.next/)
+```
+
+CI (`.github/workflows/ci.yml`) runs the same four on every pull request and on pushes to `main`.
+
+## ☁️ Deploying (later)
+
+- **Server:** any always-on Node host. Build with `npm run build -w @d3athsync/server` (builds the shared package first),
+  start with `npm start -w @d3athsync/server`, set `PORT` if needed and `ALLOWED_ORIGINS` to your web app's URL(s).
+- **Web app:** Vercel with *Root Directory* `apps/web`. Set `NEXT_PUBLIC_SERVER_URL` to the server URL.
 - Free hosting tiers sleep when idle. The app shows a "waking up the server" message and keeps retrying, so the first
   visitor may wait up to about a minute.
 
@@ -94,7 +103,8 @@ npm run dev:lan      # prints the https://<ip>:3000 address to open on every dev
 
 - **Frontend:** Next.js 15, React 19, TypeScript, Tailwind CSS 4, TensorFlow.js + MoveNet (`@tensorflow-models/pose-detection`),
   Socket.IO client, Web Audio.
-- **Backend:** Node.js, Express 5, Socket.IO 4.
+- **Backend:** TypeScript, Node.js, Express 5, Socket.IO 4, zod.
+- **Tooling:** npm workspaces, tsx, node:test, GitHub Actions.
 
 ## 📋 Ideas for later
 
