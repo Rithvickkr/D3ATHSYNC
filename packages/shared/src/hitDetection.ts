@@ -1,4 +1,4 @@
-import type { Zone } from "./weapons";
+import type { Zone } from "./weapons.js";
 
 // Hit detection works in *video pixel* coordinates. The video is shown with
 // `object-fit: cover`, which is centred, so the middle of the screen (where

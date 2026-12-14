@@ -1,5 +1,4 @@
-import type { PlayerView, RoomView } from "@/lib/types";
-import { WEAPONS } from "@/lib/weapons";
+import { type PlayerView, type RoomView, WEAPONS } from "@d3athsync/shared";
 
 interface Props {
   room: RoomView;

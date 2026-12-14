@@ -9,8 +9,7 @@ import { useGameConnection } from "@/hooks/useGameConnection";
 import { preloadPoseModel, usePoseTracker } from "@/hooks/usePoseTracker";
 import { loadName, loadWeapon, saveName, saveWeapon } from "@/lib/identity";
 import { sounds, vibrate } from "@/lib/sound";
-import type { Ack } from "@/lib/types";
-import { ZONE_LABEL, type WeaponId } from "@/lib/weapons";
+import { type Ack, ROOM_CODE_LENGTH, type WeaponId, ZONE_LABEL } from "@d3athsync/shared";
 
 interface Toast {
   id: number;
@@ -58,7 +57,7 @@ export default function Game() {
     setName(loadName());
     setWeapon(loadWeapon());
     const code = new URLSearchParams(window.location.search).get("room");
-    if (code) setInviteCode(code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5));
+    if (code) setInviteCode(code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, ROOM_CODE_LENGTH));
     preloadPoseModel();
   }, []);
 

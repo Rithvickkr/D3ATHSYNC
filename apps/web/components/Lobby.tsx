@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ROOM_CODE_LENGTH } from "@d3athsync/shared";
 import type { ConnectionStatus } from "@/hooks/useGameConnection";
 import HowToPlay from "./HowToPlay";
 
@@ -62,7 +63,7 @@ export default function Lobby({ status, connectingSince, name, onNameChange, inv
 
       <section className="panel panel-blue p-5">
         <h2 className="font-orbitron mb-1 text-lg font-bold text-blue-400">JOIN A FRIEND</h2>
-        <p className="mb-4 text-sm text-gray-400">Enter the 5-character room code they shared.</p>
+        <p className="mb-4 text-sm text-gray-400">Enter the {ROOM_CODE_LENGTH}-character room code they shared.</p>
         <form
           className="flex gap-2"
           onSubmit={(e) => {
@@ -72,7 +73,7 @@ export default function Lobby({ status, connectingSince, name, onNameChange, inv
         >
           <input
             value={code}
-            onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5))}
+            onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, ROOM_CODE_LENGTH))}
             placeholder="ABCDE"
             inputMode="text"
             autoCapitalize="characters"

@@ -8,9 +8,10 @@
 //   https://<laptop-ip>:3000/*            ->  next dev      (http://127.0.0.1:3002)
 //
 // The web app is started with NEXT_PUBLIC_SERVER_URL="/" (same origin).
-// Start the game server separately: `npm start` in the backend repo.
+// Start the game server separately: `npm run dev:server` at the repo root.
 
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -40,7 +41,8 @@ if (!fs.existsSync(keyFile) || !fs.existsSync(certFile)) {
 }
 
 // 1. Next dev server on localhost only.
-const nextBin = path.resolve("node_modules/next/dist/bin/next");
+// Resolve through node_modules (hoisted to the repo root in the monorepo).
+const nextBin = createRequire(import.meta.url).resolve("next/dist/bin/next");
 const nextProc = spawn(process.execPath, [nextBin, "dev", "--turbopack", "--hostname", "127.0.0.1", "--port", String(NEXT_PORT)], {
   stdio: "inherit",
   env: { ...process.env, NEXT_PUBLIC_SERVER_URL: "/" },
@@ -68,7 +70,7 @@ const server = https.createServer({ key: fs.readFileSync(keyFile), cert: fs.read
   );
   upstream.on("error", () => {
     if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
-    res.end(t.name === "game server" ? `Game server not reachable at ${GAME.href}. Start it with \`npm start\` in the backend.` : "Web app is still starting. Reload in a few seconds.");
+    res.end(t.name === "game server" ? `Game server not reachable at ${GAME.href}. Start it with \`npm run dev:server\` at the repo root.` : "Web app is still starting. Reload in a few seconds.");
   });
   req.pipe(upstream);
 });

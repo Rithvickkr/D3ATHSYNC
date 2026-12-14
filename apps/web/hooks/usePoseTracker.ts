@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PoseDetector } from "@tensorflow-models/pose-detection";
-import { analyzeShot, type Keypoint, type ShotAnalysis } from "@/lib/hitDetection";
+import { analyzeShot, type Keypoint, type ShotAnalysis } from "@d3athsync/shared";
 
 // Owns the camera stream, a single <video> element and the MoveNet detector.
 // Pose detection runs continuously (~15 fps) so the crosshair can show a

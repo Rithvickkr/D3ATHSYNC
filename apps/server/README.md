@@ -1,16 +1,21 @@
 # D3ATHSYNC server
 
-Real-time game server for [D3ATHSYNC](https://github.com/Rithvickkr/D3ATHSYNC), a 1v1 AR deathmatch. Node.js +
-Express + Socket.IO. All state lives in memory; there is no database.
+Real-time game server for [D3ATHSYNC](https://github.com/Rithvickkr/D3ATHSYNC), a 1v1 AR deathmatch. TypeScript, Node.js,
+Express and Socket.IO. All state lives in memory; there is no database.
 
 ## Run
 
+From the repo root:
+
 ```bash
-cd ar-deathmatch-backend
 npm install
-npm start        # http://localhost:3001
-npm test         # integration tests (node:test + socket.io-client)
+npm run dev:server                      # http://localhost:3001, restarts on changes
+npm test -w @d3athsync/server           # integration tests (node:test + socket.io-client)
+npm run build -w @d3athsync/server      # compile to dist/
+npm start -w @d3athsync/server          # run the compiled server
 ```
+
+`src/server.ts` builds the server (`createGameServer`, used by the tests); `src/index.ts` starts it.
 
 ## Configuration
 
@@ -28,6 +33,8 @@ npm test         # integration tests (node:test + socket.io-client)
 - **Rooms:** 5-character codes without look-alike characters (no 0/O, 1/I/L). Max 2 players. Quick Match pairs players in
   public rooms.
 - **Match flow (server-owned):** `waiting` → both ready → `countdown` (5 s) → `playing` → `ended` → `rematch` → `waiting`.
+- **Validation:** every incoming message is checked against a zod schema from `@d3athsync/shared/schemas`. Malformed
+  requests get `{ ok: false, reason: "invalid_payload" }` and never touch game state.
 - **Shots:** the client sends the hit zone it detected (`head` / `body` / `legs` / `null`). The server rejects shots
   outside `playing`, enforces the weapon cooldown, and computes damage from `weapons.js`. Client-sent damage is ignored.
 - **Disconnects:** mid-match, a player has 20 s to reconnect before forfeiting. Outside a match, a seat is held for 60 s.
@@ -60,5 +67,4 @@ Server → client:
 
 HTTP: `GET /` (alive check) and `GET /health` (JSON counts).
 
-Weapon balance lives in [`ar-deathmatch-backend/weapons.js`](ar-deathmatch-backend/weapons.js). Keep it in sync with
-`lib/weapons.ts` in the frontend.
+Weapon balance, message types and schemas live in [`packages/shared`](../../packages/shared), shared with the web app.

@@ -4,9 +4,7 @@ import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import CameraView from "./CameraView";
 import type { PoseTracker } from "@/hooks/usePoseTracker";
-import type { ShotAnalysis } from "@/lib/hitDetection";
-import type { RoomView } from "@/lib/types";
-import { WEAPONS, WEAPON_ORDER, type WeaponId } from "@/lib/weapons";
+import { type RoomView, type ShotAnalysis, WEAPON_ORDER, type WeaponId, WEAPONS } from "@d3athsync/shared";
 
 interface Props {
   room: RoomView;

@@ -1,4 +1,4 @@
-import { WEAPONS, WEAPON_ORDER } from "@/lib/weapons";
+import { WEAPONS, WEAPON_ORDER } from "@d3athsync/shared";
 
 export default function HowToPlay() {
   return (

@@ -1,9 +1,13 @@
-// Mirror of the server's weapons.js. The server is authoritative for damage
-// and cooldowns; this copy drives the UI and the size of the aiming circle.
-// Keep the two files in sync.
+// Single source of truth for weapon balance, used by both the game server
+// (authoritative damage + cooldowns) and the web app (UI + aim circle size).
 
-export type WeaponId = "pistol" | "sniper" | "shotgun";
-export type Zone = "head" | "body" | "legs";
+export const WEAPON_IDS = ["pistol", "sniper", "shotgun"] as const;
+export type WeaponId = (typeof WEAPON_IDS)[number];
+
+export const ZONES = ["head", "body", "legs"] as const;
+export type Zone = (typeof ZONES)[number];
+
+export const DEFAULT_WEAPON: WeaponId = "pistol";
 
 export interface Weapon {
   id: WeaponId;
@@ -55,7 +59,7 @@ export const WEAPONS: Record<WeaponId, Weapon> = {
   },
 };
 
-export const WEAPON_ORDER: WeaponId[] = ["pistol", "sniper", "shotgun"];
+export const WEAPON_ORDER: readonly WeaponId[] = WEAPON_IDS;
 
 export const ZONE_LABEL: Record<Zone, string> = {
   head: "HEADSHOT",
@@ -64,5 +68,5 @@ export const ZONE_LABEL: Record<Zone, string> = {
 };
 
 export function isWeaponId(value: unknown): value is WeaponId {
-  return typeof value === "string" && value in WEAPONS;
+  return typeof value === "string" && (WEAPON_IDS as readonly string[]).includes(value);
 }

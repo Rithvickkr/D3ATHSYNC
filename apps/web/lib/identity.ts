@@ -1,4 +1,4 @@
-import { isWeaponId, type WeaponId } from "./weapons";
+import { isWeaponId, type WeaponId } from "@d3athsync/shared";
 
 // The player id is the reconnect credential: the server uses it to put you
 // back in your seat after a reload or network drop. It lives in

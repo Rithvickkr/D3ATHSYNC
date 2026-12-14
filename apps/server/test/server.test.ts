@@ -1,48 +1,62 @@
-"use strict";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import type { AddressInfo } from "node:net";
+import { afterEach, beforeEach, test } from "node:test";
+import { WEAPONS, type Ack, type RoomView } from "@d3athsync/shared";
+import { io as connect, type Socket } from "socket.io-client";
+import { createGameServer, type GameServer } from "../src/server.js";
 
-const { test, beforeEach, afterEach } = require("node:test");
-const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
-const { io: connect } = require("socket.io-client");
-const { createGameServer, WEAPONS } = require("../server");
+// Untyped client sockets on purpose: tests also send malformed payloads.
+type TestClient = Socket & { latest: RoomView | null | undefined; playerId: string };
 
-let game;
-let url;
-const clients = [];
+let game: GameServer;
+let url: string;
+const clients: TestClient[] = [];
 
-beforeEach(async () => {
-  game = createGameServer({ countdownMs: 50, reconnectGraceMs: 150, lobbyGraceMs: 150, cooldownToleranceMs: 0 });
-  await new Promise((resolve) => game.httpServer.listen(0, resolve));
-  url = `http://localhost:${game.httpServer.address().port}`;
-});
+async function listen(options: Parameters<typeof createGameServer>[0]) {
+  game = createGameServer(options);
+  await new Promise<void>((resolve) => game.httpServer.listen(0, resolve));
+  url = `http://localhost:${(game.httpServer.address() as AddressInfo).port}`;
+}
+
+beforeEach(() => listen({ countdownMs: 50, reconnectGraceMs: 150, lobbyGraceMs: 150, cooldownToleranceMs: 0 }));
 
 afterEach(async () => {
-  while (clients.length) clients.pop().disconnect();
+  while (clients.length) clients.pop()!.disconnect();
   await game.close();
 });
 
 const newPlayerId = () => crypto.randomUUID();
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function client(playerId = newPlayerId()) {
-  const socket = connect(url, { auth: { playerId }, transports: ["websocket"], reconnection: false });
+async function client(playerId: string = newPlayerId()): Promise<TestClient> {
+  const socket = connect(url, { auth: { playerId }, transports: ["websocket"], reconnection: false }) as TestClient;
   clients.push(socket);
   socket.latest = undefined;
-  socket.on("room", (r) => (socket.latest = r));
+  socket.playerId = playerId;
+  socket.on("room", (r: RoomView | null) => (socket.latest = r));
   await new Promise((resolve, reject) => {
-    socket.once("connect", resolve);
+    socket.once("connect", () => resolve(undefined));
     socket.once("connect_error", reject);
   });
-  socket.playerId = playerId;
   return socket;
 }
 
-const call = (socket, event, payload) => new Promise((resolve) => socket.emit(event, payload, resolve));
+/** The receiving player's own entry in a room snapshot. */
+const self = (r: RoomView) => r.players.find((p) => p.id === r.youId)!;
+/** Latest snapshot, asserting the client is in a room. */
+const stateOf = (socket: TestClient) => {
+  assert.ok(socket.latest, "client is not in a room");
+  return socket.latest;
+};
 
-async function until(socket, predicate, timeoutMs = 1000) {
+const call = (socket: TestClient, event: string, payload?: unknown) =>
+  new Promise<Ack>((resolve) => socket.emit(event, payload, resolve));
+
+async function until(socket: TestClient, predicate: (r: RoomView) => boolean, timeoutMs = 1000): Promise<RoomView> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    if (socket.latest !== undefined && predicate(socket.latest)) return socket.latest;
+    if (socket.latest && predicate(socket.latest)) return socket.latest;
     await wait(5);
   }
   throw new Error(`timed out; last state: ${JSON.stringify(socket.latest)}`);
@@ -52,28 +66,28 @@ async function startedMatch(weaponA = "pistol", weaponB = "pistol") {
   const a = await client();
   const b = await client();
   const { code } = await call(a, "createRoom", { name: "Alice", weapon: weaponA });
-  const joined = await call(b, "joinRoom", { code: code.toLowerCase(), name: "Bob", weapon: weaponB });
+  const joined = await call(b, "joinRoom", { code: code!.toLowerCase(), name: "Bob", weapon: weaponB });
   assert.equal(joined.ok, true);
   a.emit("setReady", { ready: true });
   b.emit("setReady", { ready: true });
-  await until(a, (r) => r && r.phase === "playing");
-  await until(b, (r) => r && r.phase === "playing");
-  return { a, b, code };
+  await until(a, (r) => r.phase === "playing");
+  await until(b, (r) => r.phase === "playing");
+  return { a, b, code: code! };
 }
 
 test("rejects connections without a valid player id", async () => {
-  const socket = connect(url, { auth: { playerId: "x" }, transports: ["websocket"], reconnection: false });
+  const socket = connect(url, { auth: { playerId: "x" }, transports: ["websocket"], reconnection: false }) as TestClient;
   clients.push(socket);
-  const err = await new Promise((resolve) => socket.once("connect_error", resolve));
+  const err = await new Promise<Error>((resolve) => socket.once("connect_error", resolve));
   assert.equal(err.message, "invalid_player_id");
 });
 
 test("create, join, ready → countdown → playing", async () => {
   const { a, b } = await startedMatch();
-  const state = a.latest;
+  const state = stateOf(a);
   assert.equal(state.players.length, 2);
   assert.ok(state.players.every((p) => p.health === 100));
-  assert.notEqual(a.latest.youId, b.latest.youId);
+  assert.notEqual(state.youId, stateOf(b).youId);
   // The reconnect credential must never be broadcast.
   assert.ok(!JSON.stringify(state).includes(b.playerId));
 });
@@ -81,7 +95,7 @@ test("create, join, ready → countdown → playing", async () => {
 test("room codes avoid look-alike characters", async () => {
   const a = await client();
   const { code } = await call(a, "createRoom", {});
-  assert.match(code, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{5}$/);
+  assert.match(code ?? "", /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{5}$/);
 });
 
 test("join errors: missing room and full room", async () => {
@@ -93,7 +107,7 @@ test("join errors: missing room and full room", async () => {
   assert.equal((await call(b, "joinRoom", { code })).ok, true);
   const full = await call(c, "joinRoom", { code });
   assert.equal(full.ok, false);
-  assert.match(full.error, /full/);
+  assert.match(full.error ?? "", /full/);
 });
 
 test("server computes damage from weapon + zone and ignores client damage", async () => {
@@ -103,8 +117,8 @@ test("server computes damage from weapon + zone and ignores client damage", asyn
     { hit: res.hit, damage: res.damage, targetHealth: res.targetHealth },
     { hit: true, damage: WEAPONS.sniper.damage.head, targetHealth: 100 - WEAPONS.sniper.damage.head }
   );
-  const bState = await until(b, (r) => r.players.find((p) => p.id === r.youId).health < 100);
-  assert.equal(bState.players.find((p) => p.id === bState.youId).health, 40);
+  const bState = await until(b, (r) => self(r).health < 100);
+  assert.equal(self(bState).health, 40);
 });
 
 test("cooldown is enforced server-side", async () => {
@@ -139,7 +153,7 @@ test("eliminating the opponent ends the match; rematch resets", async () => {
   const ended = await until(a, (r) => r.phase === "ended");
   assert.equal(ended.winnerId, ended.youId);
   assert.equal(ended.endReason, "eliminated");
-  const stats = ended.players.find((p) => p.id === ended.youId).stats;
+  const stats = self(ended).stats;
   assert.deepEqual(stats, { shots: 5, hits: 5, headshots: 5, damage: 100 });
 
   b.emit("rematch");
@@ -163,8 +177,8 @@ test("reconnecting with the same player id restores the seat mid-match", async (
   b.disconnect();
   await until(a, (r) => r.players.some((p) => !p.connected));
   const b2 = await client(b.playerId);
-  const state = await until(b2, (r) => r && r.phase === "playing");
-  assert.equal(state.players.find((p) => p.id === state.youId).health, 100 - WEAPONS.pistol.damage.body);
+  const state = await until(b2, (r) => r.phase === "playing");
+  assert.equal(self(state).health, 100 - WEAPONS.pistol.damage.body);
   await until(a, (r) => r.players.every((p) => p.connected));
 });
 
@@ -199,9 +213,7 @@ test("quick match pairs two players into the same public room", async () => {
 
 test("unready during countdown cancels it", async () => {
   await game.close();
-  game = createGameServer({ countdownMs: 300 });
-  await new Promise((resolve) => game.httpServer.listen(0, resolve));
-  url = `http://localhost:${game.httpServer.address().port}`;
+  await listen({ countdownMs: 300 });
   const a = await client();
   const b = await client();
   const { code } = await call(a, "createRoom", {});
@@ -212,5 +224,18 @@ test("unready during countdown cancels it", async () => {
   b.emit("setReady", { ready: false });
   await until(a, (r) => r.phase === "waiting");
   await wait(350);
-  assert.equal(a.latest.phase, "waiting");
+  assert.equal(stateOf(a).phase, "waiting");
+});
+
+test("malformed payloads are rejected without touching game state", async () => {
+  const { a } = await startedMatch();
+  const before = JSON.stringify(a.latest);
+  assert.deepEqual(await call(a, "shoot", { zone: "kneecap" }), { ok: false, reason: "invalid_payload", error: "Invalid request." });
+  assert.deepEqual(await call(a, "shoot", "boom"), { ok: false, reason: "invalid_payload", error: "Invalid request." });
+  assert.equal((await call(a, "createRoom", { weapon: "bazooka" })).reason, "invalid_payload");
+  assert.equal((await call(a, "joinRoom", { code: 12345 })).reason, "invalid_payload");
+  a.emit("setReady", { ready: "yes" });
+  a.emit("setWeapon", { weapon: "laser" });
+  await wait(30);
+  assert.equal(JSON.stringify(stateOf(a)), before);
 });

@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { PoseTracker } from "@/hooks/usePoseTracker";
-import { coverTransform, type Point, type ShotAnalysis } from "@/lib/hitDetection";
+import { coverTransform, type Point, type ShotAnalysis } from "@d3athsync/shared";
 
 interface Props {
   tracker: PoseTracker;

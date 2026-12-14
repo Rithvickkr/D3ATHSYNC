@@ -3,10 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import CameraView from "./CameraView";
 import type { PoseTracker } from "@/hooks/usePoseTracker";
-import type { ShotAnalysis } from "@/lib/hitDetection";
+import { type Ack, type PlayerView, type RoomView, type ShotAnalysis, WEAPONS, type Zone, ZONE_LABEL } from "@d3athsync/shared";
 import { sounds } from "@/lib/sound";
-import type { Ack, PlayerView, RoomView } from "@/lib/types";
-import { WEAPONS, ZONE_LABEL, type Zone } from "@/lib/weapons";
 
 interface FloatingText {
   id: number;

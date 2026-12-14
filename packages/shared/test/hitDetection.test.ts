@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { aimCircle, analyzeShot, buildShapes, coverTransform, type Keypoint, type ViewGeometry } from "./hitDetection.ts";
+import { aimCircle, analyzeShot, buildShapes, coverTransform, type Keypoint, type ViewGeometry } from "../src/hitDetection.js";
 
 // A 1280x720 landscape camera frame shown on a 390x844 portrait phone.
 const PHONE: ViewGeometry = { videoWidth: 1280, videoHeight: 720, viewWidth: 390, viewHeight: 844 };

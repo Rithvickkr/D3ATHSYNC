@@ -1,4 +1,4 @@
-import type { WeaponId } from "./weapons";
+import type { WeaponId } from "@d3athsync/shared";
 
 // Web Audio based sound board: low latency, overlapping shots, and no
 // missing-file errors (hit / hurt / beep sounds are synthesised).
