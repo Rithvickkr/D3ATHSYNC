@@ -19,7 +19,9 @@ async function listen(options: Parameters<typeof createGameServer>[0]) {
   url = `http://localhost:${(game.httpServer.address() as AddressInfo).port}`;
 }
 
-beforeEach(() => listen({ countdownMs: 50, reconnectGraceMs: 150, lobbyGraceMs: 150, cooldownToleranceMs: 0 }));
+beforeEach(() =>
+  listen({ countdownMs: 50, roundBreakMs: 50, reconnectGraceMs: 150, lobbyGraceMs: 150, cooldownToleranceMs: 0 })
+);
 
 afterEach(async () => {
   while (clients.length) clients.pop()!.disconnect();
@@ -62,17 +64,27 @@ async function until(socket: TestClient, predicate: (r: RoomView) => boolean, ti
   throw new Error(`timed out; last state: ${JSON.stringify(socket.latest)}`);
 }
 
-async function startedMatch(weaponA = "pistol", weaponB = "pistol") {
+async function startedMatch(weaponA = "pistol", weaponB = "pistol", bestOf: 1 | 3 = 1) {
   const a = await client();
   const b = await client();
   const { code } = await call(a, "createRoom", { name: "Alice", weapon: weaponA });
   const joined = await call(b, "joinRoom", { code: code!.toLowerCase(), name: "Bob", weapon: weaponB });
   assert.equal(joined.ok, true);
+  a.emit("setFormat", { bestOf });
+  await until(a, (r) => r.bestOf === bestOf);
   a.emit("setReady", { ready: true });
   b.emit("setReady", { ready: true });
   await until(a, (r) => r.phase === "playing");
   await until(b, (r) => r.phase === "playing");
   return { a, b, code: code! };
+}
+
+/** Pistol headshots until the opponent's health hits 0 (5 × 20). */
+async function knockOut(shooter: TestClient) {
+  for (let i = 0; i < 5; i++) {
+    await call(shooter, "shoot", { zone: "head" });
+    await wait(WEAPONS.pistol.cooldownMs);
+  }
 }
 
 test("rejects connections without a valid player id", async () => {
@@ -146,10 +158,7 @@ test("shots are rejected outside a match", async () => {
 
 test("eliminating the opponent ends the match; rematch resets", async () => {
   const { a, b } = await startedMatch("pistol");
-  for (let i = 0; i < 5; i++) {
-    await call(a, "shoot", { zone: "head" });
-    await wait(WEAPONS.pistol.cooldownMs);
-  }
+  await knockOut(a);
   const ended = await until(a, (r) => r.phase === "ended");
   assert.equal(ended.winnerId, ended.youId);
   assert.equal(ended.endReason, "eliminated");
@@ -158,7 +167,7 @@ test("eliminating the opponent ends the match; rematch resets", async () => {
 
   b.emit("rematch");
   const reset = await until(a, (r) => r.phase === "waiting");
-  assert.ok(reset.players.every((p) => p.health === 100 && !p.ready));
+  assert.ok(reset.players.every((p) => p.health === 100 && !p.ready && p.roundWins === 0));
 });
 
 test("a stranger connecting cannot take over a disconnected player's seat", async () => {
@@ -238,4 +247,67 @@ test("malformed payloads are rejected without touching game state", async () => 
   a.emit("setWeapon", { weapon: "laser" });
   await wait(30);
   assert.equal(JSON.stringify(stateOf(a)), before);
+});
+
+test("best of 3: rounds reset health, keep stats, and the match ends at 2 round wins", async () => {
+  // Long enough break to observe the between-rounds countdown.
+  await game.close();
+  await listen({ countdownMs: 50, roundBreakMs: 800, cooldownToleranceMs: 0 });
+  const { a, b } = await startedMatch("pistol", "pistol", 3);
+  assert.equal(stateOf(a).round, 1);
+
+  await knockOut(a);
+  // Between rounds: countdown, round 2 announced, Alice credited.
+  const brk = await until(b, (r) => r.round === 2);
+  assert.equal(brk.phase, "countdown");
+  assert.equal(brk.lastRoundWinnerId, stateOf(a).youId);
+  assert.equal(brk.players.find((p) => p.id === stateOf(a).youId)!.roundWins, 1);
+  // Shooting during the break is rejected; un-readying can't cancel it.
+  assert.deepEqual(await call(a, "shoot", { zone: "head" }), { ok: false, reason: "not_playing" });
+  b.emit("setReady", { ready: false });
+
+  const r2 = await until(a, (r) => r.phase === "playing" && r.round === 2);
+  assert.ok(r2.players.every((p) => p.health === 100), "health resets each round");
+
+  await knockOut(a);
+  const ended = await until(a, (r) => r.phase === "ended");
+  assert.equal(ended.winnerId, ended.youId);
+  assert.equal(self(ended).roundWins, 2);
+  assert.equal(self(ended).stats.shots, 10, "stats accumulate across rounds");
+});
+
+test("only the host can change the format, and changing it un-readies both", async () => {
+  const a = await client();
+  const b = await client();
+  const { code } = await call(a, "createRoom", {});
+  await call(b, "joinRoom", { code });
+  assert.equal(stateOf(a).bestOf, 3);
+
+  b.emit("setFormat", { bestOf: 1 }); // guest: ignored
+  await wait(30);
+  assert.equal(stateOf(a).bestOf, 3);
+
+  a.emit("setReady", { ready: true });
+  await until(b, (r) => r.players.some((p) => p.ready));
+  a.emit("setFormat", { bestOf: 1 });
+  const changed = await until(b, (r) => r.bestOf === 1);
+  assert.ok(changed.players.every((p) => !p.ready));
+  b.emit("setFormat", { bestOf: 2 }); // invalid value
+  await wait(30);
+  assert.equal(stateOf(a).bestOf, 1);
+});
+
+test("dropping out between rounds still forfeits", async () => {
+  const { a, b } = await startedMatch("pistol", "pistol", 3);
+  await knockOut(a);
+  await until(a, (r) => r.round === 2);
+  b.disconnect();
+  const ended = await until(a, (r) => r.phase === "ended", 2000);
+  assert.equal(ended.endReason, "forfeit");
+  assert.equal(ended.winnerId, ended.youId);
+});
+
+test("latency check is acknowledged", async () => {
+  const a = await client();
+  assert.deepEqual(await call(a, "latency", {}), { ok: true });
 });

@@ -67,6 +67,12 @@ export const ZONE_LABEL: Record<Zone, string> = {
   legs: "LEGS",
 };
 
+/** Damage for a hit, as the server applies it (practice mode uses it too). */
+export function computeDamage(weaponId: WeaponId, zone: Zone, far: boolean): number {
+  const weapon = WEAPONS[weaponId];
+  return Math.max(1, Math.round(weapon.damage[zone] * (far ? weapon.farMultiplier : 1)));
+}
+
 export function isWeaponId(value: unknown): value is WeaponId {
   return typeof value === "string" && (WEAPON_IDS as readonly string[]).includes(value);
 }

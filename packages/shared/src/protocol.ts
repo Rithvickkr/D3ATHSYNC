@@ -11,6 +11,12 @@ export const ROOM_CODE_LENGTH = 5;
 
 export type Phase = "waiting" | "countdown" | "playing" | "ended";
 
+/** Match length: first to 1 round, or first to 2 of 3. */
+export type BestOf = 1 | 3;
+export const BEST_OF_OPTIONS: readonly BestOf[] = [1, 3];
+export const DEFAULT_BEST_OF: BestOf = 3;
+export const roundsToWin = (bestOf: BestOf) => Math.ceil(bestOf / 2);
+
 export interface PlayerStats {
   shots: number;
   hits: number;
@@ -28,6 +34,9 @@ export interface PlayerView {
   isHost: boolean;
   connected: boolean;
   reconnectMsLeft: number | null;
+  /** Rounds won in the current match. */
+  roundWins: number;
+  /** Cumulative over the whole match (all rounds). */
   stats: PlayerStats;
 }
 
@@ -36,6 +45,11 @@ export interface RoomView {
   phase: Phase;
   isPublic: boolean;
   countdownMsLeft: number | null;
+  bestOf: BestOf;
+  /** Current (or upcoming, during a between-rounds countdown) round, from 1. */
+  round: number;
+  /** Who won the previous round; set during the countdown between rounds. */
+  lastRoundWinnerId: string | null;
   winnerId: string | null;
   endReason: "eliminated" | "forfeit" | null;
   /** Which entry in `players` is the receiving client. */
@@ -83,6 +97,10 @@ export interface ClientToServerEvents {
   setName: (payload: ClientPayloads["setName"]) => void;
   shoot: (payload: ClientPayloads["shoot"], ack: AckCallback) => void;
   rematch: (payload: ClientPayloads["rematch"]) => void;
+  /** Host only, before the match starts. */
+  setFormat: (payload: ClientPayloads["setFormat"]) => void;
+  /** Latency check: the server acks immediately. */
+  latency: (payload: ClientPayloads["latency"], ack: AckCallback) => void;
 }
 
 export interface ServerToClientEvents {

@@ -21,6 +21,8 @@ export const ClientPayloadSchemas = {
   setName: z.object({ name: NameSchema }),
   shoot: z.object({ zone: ZoneSchema.nullable(), far: z.boolean().optional() }),
   rematch: z.object({}),
+  setFormat: z.object({ bestOf: z.union([z.literal(1), z.literal(3)]) }),
+  latency: z.object({}),
 } as const;
 
 export type ClientEventName = keyof typeof ClientPayloadSchemas;
