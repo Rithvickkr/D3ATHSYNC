@@ -3,11 +3,15 @@
 import { useEffect, useState } from "react";
 import { ROOM_CODE_LENGTH } from "@d3athsync/shared";
 import type { ConnectionStatus } from "@/hooks/useGameConnection";
+import type { useInstallPrompt } from "@/hooks/useInstallPrompt";
+import type { Settings } from "@/lib/settings";
 import HowToPlay from "./HowToPlay";
+import SettingsToggles from "./SettingsToggles";
 
 interface Props {
   status: ConnectionStatus;
   connectingSince: number;
+  latencyMs: number | null;
   name: string;
   onNameChange: (name: string) => void;
   inviteCode: string;
@@ -15,11 +19,31 @@ interface Props {
   onCreate: () => void;
   onJoin: (code: string) => void;
   onQuickMatch: () => void;
+  onPractice: () => void;
+  install: ReturnType<typeof useInstallPrompt>;
+  settings: Settings;
+  onSettings: (patch: Partial<Settings>) => void;
 }
 
-export default function Lobby({ status, connectingSince, name, onNameChange, inviteCode, busy, onCreate, onJoin, onQuickMatch }: Props) {
+export default function Lobby({
+  status,
+  connectingSince,
+  latencyMs,
+  name,
+  onNameChange,
+  inviteCode,
+  busy,
+  onCreate,
+  onJoin,
+  onQuickMatch,
+  onPractice,
+  install,
+  settings,
+  onSettings,
+}: Props) {
   const [code, setCode] = useState(inviteCode);
   const [showHelp, setShowHelp] = useState(false);
+  const [showIosSteps, setShowIosSteps] = useState(false);
   const [insecure, setInsecure] = useState(false);
   const online = status === "connected";
 
@@ -33,7 +57,7 @@ export default function Lobby({ status, connectingSince, name, onNameChange, inv
         <p className="font-orbitron mt-2 text-xs tracking-[0.3em] text-gray-400 sm:text-sm">AR DEATHMATCH · 1 VS 1</p>
       </header>
 
-      <ConnectionBanner status={status} since={connectingSince} />
+      <ConnectionBanner status={status} since={connectingSince} latencyMs={latencyMs} />
 
       {insecure && (
         <div className="panel panel-red p-4 text-sm text-red-200">
@@ -98,6 +122,38 @@ export default function Lobby({ status, connectingSince, name, onNameChange, inv
         </button>
       </div>
 
+      <button onClick={onPractice} className="btn btn-blue py-4 text-sm">
+        PRACTICE SOLO
+        <span className="mt-1 block text-xs font-normal normal-case tracking-normal text-gray-400">
+          Learn to aim against a training dummy. No opponent or server needed.
+        </span>
+      </button>
+
+      {(install.canPrompt || install.showIosHint) && (
+        <div className="panel p-4 text-center">
+          {install.canPrompt ? (
+            <button onClick={() => void install.install()} className="btn btn-green w-full py-3 text-sm">
+              INSTALL APP
+              <span className="mt-1 block text-xs font-normal normal-case tracking-normal text-gray-400">Full screen, home-screen icon, faster start</span>
+            </button>
+          ) : (
+            <>
+              <button onClick={() => setShowIosSteps((v) => !v)} className="btn btn-green w-full py-3 text-sm">
+                ADD TO HOME SCREEN
+              </button>
+              {showIosSteps && (
+                <p className="mt-3 text-sm text-gray-300">
+                  In Safari, tap the <b>Share</b> button (the square with an arrow), then <b>Add to Home Screen</b>. Open D3ATHSYNC
+                  from the new icon to play full screen.
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      <SettingsToggles settings={settings} onChange={onSettings} />
+
       <button onClick={() => setShowHelp((v) => !v)} className="font-orbitron text-sm text-gray-400 underline underline-offset-4">
         {showHelp ? "Hide" : "How to play"}
       </button>
@@ -106,7 +162,7 @@ export default function Lobby({ status, connectingSince, name, onNameChange, inv
   );
 }
 
-function ConnectionBanner({ status, since }: { status: ConnectionStatus; since: number }) {
+function ConnectionBanner({ status, since, latencyMs }: { status: ConnectionStatus; since: number; latencyMs: number | null }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (status === "connected") return;
@@ -118,6 +174,7 @@ function ConnectionBanner({ status, since }: { status: ConnectionStatus; since: 
     return (
       <div className="font-orbitron flex items-center justify-center gap-2 text-xs text-green-400">
         <span className="h-2 w-2 animate-pulse rounded-full bg-green-400" /> SERVER ONLINE
+        {latencyMs !== null && <span className="text-gray-500">· {latencyMs} ms</span>}
       </div>
     );
   }
@@ -128,7 +185,12 @@ function ConnectionBanner({ status, since }: { status: ConnectionStatus; since: 
         <span className="h-2 w-2 animate-pulse rounded-full bg-yellow-400" />
         {status === "reconnecting" ? "RECONNECTING" : "WAKING UP THE SERVER"}… {seconds}s
       </div>
-      {seconds > 5 && <p className="text-yellow-200/80">The free game server sleeps when nobody is playing. It can take up to a minute to wake up. Keep this page open.</p>}
+      {seconds > 5 && (
+        <p className="text-yellow-200/80">
+          The free game server sleeps when nobody is playing. It can take up to a minute to wake up. Keep this page open, or
+          try Practice Solo meanwhile.
+        </p>
+      )}
       {seconds > 90 && (
         <button onClick={() => window.location.reload()} className="btn btn-yellow mt-3 px-4 py-2 text-xs">
           RELOAD PAGE

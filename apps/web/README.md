@@ -26,12 +26,23 @@ Each browser tab is its own player (the player id lives in `sessionStorage`), so
 
 | Path | What it does |
 |---|---|
-| `app/page.tsx` | Picks the screen from the server's room phase: lobby → waiting room → arena → results |
-| `hooks/useGameConnection.ts` | Socket.IO connection, reconnects, room state, actions |
-| `hooks/usePoseTracker.ts` | Camera stream, MoveNet detector, continuous pose loop |
+| `app/page.tsx` | Picks the screen from the room phase: lobby → waiting room → arena → results. Online games and practice share the screens. |
+| `app/manifest.ts`, `public/sw.js`, `lib/pwa.ts` | Install-as-app: manifest, service worker caching, full screen + portrait lock |
+| `hooks/useGameConnection.ts` | Socket.IO connection, reconnects, room state, latency, actions |
+| `hooks/usePracticeSession.ts` | Solo practice: a local stand-in for the server with a training dummy |
+| `hooks/usePoseTracker.ts` | Camera stream, MoveNet detector (WebGL → WASM → CPU), adaptive pose loop, FPS stats |
+| `hooks/useSettings.ts`, `hooks/useInstallPrompt.ts` | Sound/vibration settings; the Install button |
+| `public/models/movenet-lightning/` | Self-hosted MoveNet weights (Apache 2.0) |
+| `scripts/` | `lan-dev.mjs` (phone testing), `copy-tfjs-wasm.mjs` (runs before dev/build), `make-icons.mjs` (`npm run icons -w @d3athsync/web`) |
 | `@d3athsync/shared` | Weapons, message types and hit detection, shared with the server ([`packages/shared`](../../packages/shared)) |
 | `lib/sound.ts` | Web Audio sounds and vibration |
-| `components/` | `Lobby`, `WaitingRoom`, `Arena`, `Results`, `CameraView` (video + overlay), `HowToPlay` |
+| `components/` | `Lobby`, `WaitingRoom`, `Arena`, `Results`, `CameraView` (video + overlay), `HowToPlay`, `SettingsToggles` |
+
+**Debugging tracking:** add `?tfBackend=wasm` (or `webgl` / `cpu`) to the URL to force a TensorFlow.js backend. By
+default the app uses WebGL, but switches to WASM first when WebGL is software-rendered (it's several times faster there).
+
+The service worker only registers in production builds (`npm run build && npm start -w @d3athsync/web`); in dev it
+unregisters itself so you never see stale files.
 
 ## Hit detection in one paragraph
 

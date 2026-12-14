@@ -7,14 +7,18 @@ import express from "express";
 import { Server, type Socket } from "socket.io";
 import { ClientPayloadSchemas } from "@d3athsync/shared/schemas";
 import {
+  computeDamage,
+  DEFAULT_BEST_OF,
   DEFAULT_WEAPON,
   isWeaponId,
   PLAYER_ID_PATTERN,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   WEAPONS,
+  roundsToWin,
   type Ack,
   type AckCallback,
+  type BestOf,
   type ClientEventName,
   type ClientPayloads,
   type ClientToServerEvents,
@@ -32,6 +36,8 @@ import {
 export interface GameServerOptions {
   /** "Get ready" countdown once both players are ready. */
   countdownMs: number;
+  /** Break between rounds (shows who took the round, then counts down). */
+  roundBreakMs: number;
   /** How long a player may drop mid-match before forfeiting. */
   reconnectGraceMs: number;
   /** How long a disconnected player keeps their seat outside a match. */
@@ -62,6 +68,7 @@ interface Player {
   isHost: boolean;
   connected: boolean;
   lastShotAt: number;
+  roundWins: number;
   stats: PlayerStats;
   timer: NodeJS.Timeout | null;
   disconnectDeadline: number | null;
@@ -71,7 +78,13 @@ interface Room {
   code: string;
   isPublic: boolean;
   createdAt: number;
-  phase: Phase; // waiting -> countdown -> playing -> ended -> (rematch) waiting
+  // waiting -> countdown -> playing -(round won)-> countdown -> playing ... -> ended -> (rematch) waiting
+  phase: Phase;
+  bestOf: BestOf;
+  round: number;
+  lastRoundWinnerId: string | null;
+  /** True from the first round starting until the match ends (incl. between-round countdowns). */
+  matchActive: boolean;
   players: Map<string, Player>;
   countdownTimer: NodeJS.Timeout | null;
   countdownEndsAt: number | null;
@@ -149,6 +162,7 @@ const INVALID: Ack = { ok: false, reason: "invalid_payload", error: "Invalid req
 export function createGameServer(userOptions: Partial<GameServerOptions> = {}) {
   const opts: GameServerOptions = {
     countdownMs: 5000,
+    roundBreakMs: 4000,
     reconnectGraceMs: 20000,
     lobbyGraceMs: 60000,
     cooldownToleranceMs: 80,
@@ -205,6 +219,9 @@ export function createGameServer(userOptions: Partial<GameServerOptions> = {}) {
       phase: room.phase,
       isPublic: room.isPublic,
       countdownMsLeft: room.phase === "countdown" && room.countdownEndsAt ? Math.max(0, room.countdownEndsAt - now) : null,
+      bestOf: room.bestOf,
+      round: room.round,
+      lastRoundWinnerId: room.lastRoundWinnerId,
       winnerId: room.winnerId,
       endReason: room.endReason,
       youId: viewer.publicId,
@@ -217,6 +234,7 @@ export function createGameServer(userOptions: Partial<GameServerOptions> = {}) {
         isHost: p.isHost,
         connected: p.connected,
         reconnectMsLeft: p.disconnectDeadline ? Math.max(0, p.disconnectDeadline - now) : null,
+        roundWins: p.roundWins,
         stats: p.stats,
       })),
     };
@@ -250,6 +268,10 @@ export function createGameServer(userOptions: Partial<GameServerOptions> = {}) {
       isPublic,
       createdAt: Date.now(),
       phase: "waiting",
+      bestOf: DEFAULT_BEST_OF,
+      round: 1,
+      lastRoundWinnerId: null,
+      matchActive: false,
       players: new Map(),
       countdownTimer: null,
       countdownEndsAt: null,
@@ -281,6 +303,7 @@ export function createGameServer(userOptions: Partial<GameServerOptions> = {}) {
       isHost: room.players.size === 0,
       connected: true,
       lastShotAt: 0,
+      roundWins: 0,
       stats: emptyStats(),
       timer: null,
       disconnectDeadline: null,
@@ -291,49 +314,78 @@ export function createGameServer(userOptions: Partial<GameServerOptions> = {}) {
     return player;
   }
 
-  function resetForNewRound(room: Room) {
+  /** Back to the waiting room for a fresh match (rematch). */
+  function resetForRematch(room: Room) {
     clearCountdown(room);
     room.phase = "waiting";
+    room.matchActive = false;
+    room.round = 1;
+    room.lastRoundWinnerId = null;
     room.winnerId = null;
     room.endReason = null;
     for (const p of room.players.values()) {
       p.health = opts.maxHealth;
       p.ready = false;
       p.lastShotAt = 0;
+      p.roundWins = 0;
       p.stats = emptyStats();
     }
   }
 
+  function startCountdown(room: Room, ms: number) {
+    room.phase = "countdown";
+    room.countdownEndsAt = Date.now() + ms;
+    room.countdownTimer = setTimeout(() => startRound(room), ms);
+  }
+
+  /** Both players ready in the waiting room: start a fresh match. */
   function maybeStartCountdown(room: Room) {
     if (room.phase !== "waiting" || room.players.size !== 2) return;
     if (![...room.players.values()].every((p) => p.ready && p.connected)) return;
-    room.phase = "countdown";
-    room.countdownEndsAt = Date.now() + opts.countdownMs;
-    room.countdownTimer = setTimeout(() => startMatch(room), opts.countdownMs);
+    room.round = 1;
+    room.lastRoundWinnerId = null;
+    for (const p of room.players.values()) {
+      p.roundWins = 0;
+      p.stats = emptyStats();
+    }
+    startCountdown(room, opts.countdownMs);
   }
 
+  /** Only the pre-match countdown can be cancelled (by un-readying or leaving). */
   function cancelCountdown(room: Room) {
-    if (room.phase !== "countdown") return;
+    if (room.phase !== "countdown" || room.matchActive) return;
     clearCountdown(room);
     room.phase = "waiting";
   }
 
-  function startMatch(room: Room) {
+  function startRound(room: Room) {
     room.countdownTimer = null;
     room.countdownEndsAt = null;
     if (room.phase !== "countdown") return;
     room.phase = "playing";
+    room.matchActive = true;
     for (const p of room.players.values()) {
       p.health = opts.maxHealth;
       p.lastShotAt = 0;
-      p.stats = emptyStats();
     }
     broadcast(room);
+  }
+
+  function endRound(room: Room, winner: Player) {
+    winner.roundWins += 1;
+    if (winner.roundWins >= roundsToWin(room.bestOf)) {
+      endMatch(room, winner.playerId, "eliminated");
+      return;
+    }
+    room.lastRoundWinnerId = winner.publicId;
+    room.round += 1;
+    startCountdown(room, opts.roundBreakMs);
   }
 
   function endMatch(room: Room, winnerPlayerId: string, reason: "eliminated" | "forfeit") {
     clearCountdown(room);
     room.phase = "ended";
+    room.matchActive = false;
     room.winnerId = room.players.get(winnerPlayerId)?.publicId ?? null;
     room.endReason = reason;
     for (const p of room.players.values()) p.ready = false;
@@ -344,7 +396,7 @@ export function createGameServer(userOptions: Partial<GameServerOptions> = {}) {
     if (!player) return;
     const opponent = opponentOf(room, playerId);
 
-    if (room.phase === "playing" && opponent) endMatch(room, opponent.playerId, "forfeit");
+    if (room.matchActive && opponent) endMatch(room, opponent.playerId, "forfeit");
     cancelCountdown(room);
 
     clearPlayerTimer(player);
@@ -461,7 +513,8 @@ export function createGameServer(userOptions: Partial<GameServerOptions> = {}) {
     socket.on("setReady", (raw) => {
       const payload = parsePayload("setReady", raw);
       const c = current();
-      if (!payload || !c || (c.room.phase !== "waiting" && c.room.phase !== "countdown")) return;
+      const pregame = c && (c.room.phase === "waiting" || (c.room.phase === "countdown" && !c.room.matchActive));
+      if (!payload || !c || !pregame) return;
       c.player.ready = payload.ready;
       if (!c.player.ready) cancelCountdown(c.room);
       maybeStartCountdown(c.room);
@@ -512,8 +565,7 @@ export function createGameServer(userOptions: Partial<GameServerOptions> = {}) {
         return reply({ ok: true, hit: false });
       }
 
-      const multiplier = payload.far === true ? weapon.farMultiplier : 1;
-      const damage = Math.max(1, Math.round(weapon.damage[zone] * multiplier));
+      const damage = computeDamage(player.weapon, zone, payload.far === true);
       target.health = Math.max(0, target.health - damage);
       player.stats.hits += 1;
       player.stats.damage += damage;
@@ -527,15 +579,29 @@ export function createGameServer(userOptions: Partial<GameServerOptions> = {}) {
         damage,
         targetHealth: target.health,
       });
-      if (target.health <= 0) endMatch(room, playerId, "eliminated");
+      if (target.health <= 0) endRound(room, player);
       broadcast(room);
       reply({ ok: true, hit: true, zone, damage, targetHealth: target.health });
     });
 
+    socket.on("setFormat", (raw) => {
+      const payload = parsePayload("setFormat", raw);
+      const c = current();
+      if (!payload || !c || !c.player.isHost || c.room.phase !== "waiting") return;
+      if (c.room.bestOf === payload.bestOf) return;
+      c.room.bestOf = payload.bestOf;
+      // Make both players confirm the new format.
+      for (const p of c.room.players.values()) p.ready = false;
+      notify(c.room, playerId, `Match changed to best of ${payload.bestOf}`);
+      broadcast(c.room);
+    });
+
+    socket.on("latency", (_raw, ack) => safeAck(ack)({ ok: true }));
+
     socket.on("rematch", () => {
       const c = current();
       if (!c || c.room.phase !== "ended") return;
-      resetForNewRound(c.room);
+      resetForRematch(c.room);
       notify(c.room, playerId, `${c.player.name} wants a rematch. Ready up!`);
       broadcast(c.room);
     });
@@ -557,12 +623,12 @@ export function createGameServer(userOptions: Partial<GameServerOptions> = {}) {
         player.timer = setTimeout(() => removePlayer(room, playerId), opts.lobbyGraceMs);
       };
 
-      if (room.phase === "playing") {
+      if (room.matchActive) {
         player.disconnectDeadline = Date.now() + opts.reconnectGraceMs;
         player.timer = setTimeout(() => {
           player.timer = null;
           const opponent = opponentOf(room, playerId);
-          if (opponent && room.phase === "playing") endMatch(room, opponent.playerId, "forfeit");
+          if (opponent && room.matchActive) endMatch(room, opponent.playerId, "forfeit");
           scheduleRemoval();
           broadcast(room);
         }, opts.reconnectGraceMs);

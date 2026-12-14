@@ -14,7 +14,8 @@
     "test": "npm run build -w @d3athsync/shared && npm run test --workspaces --if-present",
     "dev:server": "npm run dev -w @d3athsync/server",
     "dev:web": "npm run dev -w @d3athsync/web",
-    "dev:lan": "npm run dev:lan -w @d3athsync/web"
+    "dev:lan": "npm run dev:lan -w @d3athsync/web",
+    "tunnel": "npm run tunnel -w @d3athsync/web"
   },
   "engines": {
     "node": ">=20.11"

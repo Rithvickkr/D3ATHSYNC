@@ -12,6 +12,8 @@ const GUN_FILES: Record<WeaponId, string> = {
 };
 
 class SoundBoard {
+  /** Player setting; when false nothing plays. */
+  enabled = true;
   private ctx: AudioContext | null = null;
   private buffers = new Map<WeaponId, AudioBuffer>();
   private loading = false;
@@ -46,7 +48,7 @@ class SoundBoard {
 
   gun(id: WeaponId, volume = 1) {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || !this.enabled) return;
     const buffer = this.buffers.get(id);
     if (buffer) {
       const src = ctx.createBufferSource();
@@ -77,7 +79,7 @@ class SoundBoard {
 
   private tone(freq: number, seconds: number, type: OscillatorType, volume: number, endFreq?: number) {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || !this.enabled) return;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -108,7 +110,13 @@ class SoundBoard {
 
 export const sounds = new SoundBoard();
 
+let vibrationEnabled = true;
+export function setVibrationEnabled(enabled: boolean) {
+  vibrationEnabled = enabled;
+}
+
 export function vibrate(pattern: number | number[]) {
+  if (!vibrationEnabled) return;
   try {
     navigator.vibrate?.(pattern);
   } catch {}

@@ -18,9 +18,14 @@ export default function HowToPlay() {
           it turns <span className="text-red-400">red</span> and shows the zone you&apos;ll hit.
         </li>
         <li>
-          Tap <b>FIRE</b> (or press Space). Headshots do the most damage. First to bring the other to 0 HP wins.
+          Tap <b>FIRE</b> (or press Space). Headshots do the most damage. Bring your opponent to 0 HP to win the round. Matches
+          are <b>best of 3</b> by default (the host can switch to a single round), and health resets each round.
         </li>
       </ol>
+      <p>
+        New to it? Try <b>Practice Solo</b> first: same controls, against a training dummy that doesn&apos;t shoot back. It works
+        even while the server is waking up.
+      </p>
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead className="font-orbitron text-gray-400">
