@@ -89,6 +89,14 @@ npm run dev:lan      # prints the https://<ip>:3000 address to open on every dev
 
 (Keep `npm run dev:server` running too. Use `PORT=3443 npm run dev:lan` if port 3000 is taken.)
 
+**Testing over the internet with ngrok (real HTTPS, works on any network):** this also lets phones install the app and use
+the service worker, which a self-signed certificate blocks.
+
+```bash
+npm run tunnel        # production build + game server + one front door on port 3443
+ngrok http 3443       # in a second terminal; open the https://….ngrok-free.app address on every device
+```
+
 ### Checks
 
 ```bash

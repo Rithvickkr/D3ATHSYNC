@@ -7,6 +7,8 @@
     "dev": "next dev --turbopack --hostname 0.0.0.0 --port 3000",
     "predev:lan": "npm run build --prefix ../../packages/shared && node scripts/copy-tfjs-wasm.mjs",
     "dev:lan": "node scripts/lan-dev.mjs",
+    "pretunnel": "npm run build --prefix ../../packages/shared && node scripts/copy-tfjs-wasm.mjs",
+    "tunnel": "node scripts/lan-dev.mjs --http --prod --with-server --port=3443",
     "prebuild": "npm run build --prefix ../../packages/shared && node scripts/copy-tfjs-wasm.mjs",
     "build": "next build",
     "start": "next start",
