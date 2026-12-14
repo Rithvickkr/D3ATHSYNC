@@ -14,7 +14,13 @@ interface FloatingText {
 
 interface Props {
   room: RoomView;
+  /** Solo practice against the training dummy. */
+  practice: boolean;
   roomReceivedAt: number;
+  /** Round-trip time to the game server (null offline / in practice). */
+  latencyMs: number | null;
+  /** First match on this device: explain the HUD during the countdown. */
+  showTutorial: boolean;
   tracker: PoseTracker;
   onShoot: (zone: Zone | null, far: boolean) => Promise<Ack>;
   onLeave: () => void;
@@ -24,7 +30,7 @@ interface Props {
   incoming: number;
 }
 
-export default function Arena({ room, roomReceivedAt, tracker, onShoot, onLeave, hurt, incoming }: Props) {
+export default function Arena({ room, practice, roomReceivedAt, latencyMs, showTutorial, tracker, onShoot, onLeave, hurt, incoming }: Props) {
   const me = room.players.find((p) => p.id === room.youId)!;
   const opponent = room.players.find((p) => p.id !== room.youId);
   const weapon = WEAPONS[me.weapon];
@@ -36,6 +42,7 @@ export default function Arena({ room, roomReceivedAt, tracker, onShoot, onLeave,
   const [muzzle, setMuzzle] = useState(0);
   const [hasTarget, setHasTarget] = useState(false);
   const floaterId = useRef(0);
+  const landscape = useLandscapeOnTouch();
 
   // Tick for countdown + cooldown ring.
   useEffect(() => {
@@ -127,6 +134,9 @@ export default function Arena({ room, roomReceivedAt, tracker, onShoot, onLeave,
   };
 
   const cooldownFrac = cooldownLeft / weapon.cooldownMs;
+  const multiRound = room.bestOf > 1;
+  const lastRoundWinner = room.lastRoundWinnerId ? room.players.find((p) => p.id === room.lastRoundWinnerId) : undefined;
+  const target = practice ? "your target" : "your opponent";
 
   return (
     <div className="fixed inset-0 select-none overflow-hidden bg-black">
@@ -143,6 +153,20 @@ export default function Arena({ room, roomReceivedAt, tracker, onShoot, onLeave,
       <div className="pointer-events-none absolute inset-x-0 top-0 flex gap-2 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:gap-4 sm:p-4">
         <HealthBar player={me} label="YOU" color="#4ade80" />
         {opponent && <HealthBar player={opponent} label={opponent.name} color="#f87171" alignRight />}
+      </div>
+
+      {/* Round score + connection / tracking quality */}
+      <div className="pointer-events-none absolute inset-x-0 top-[calc(max(0.5rem,env(safe-area-inset-top))+3.75rem)] flex flex-col items-center gap-1 sm:top-24">
+        {multiRound && opponent && (
+          <div className="font-orbitron rounded-full bg-black/60 px-3 py-0.5 text-xs text-white">
+            ROUND {room.round} · <span className="text-green-400">{me.roundWins}</span>–<span className="text-red-400">{opponent.roundWins}</span>
+            <span className="text-gray-400"> · BEST OF {room.bestOf}</span>
+          </div>
+        )}
+        <div className="font-orbitron flex gap-2 text-[10px] text-gray-300">
+          {latencyMs !== null && <span className={latencyMs < 100 ? "text-green-300" : latencyMs < 250 ? "text-yellow-300" : "text-red-300"}>{latencyMs} MS</span>}
+          {tracker.perf.fps > 0 && <span className={tracker.perf.slow ? "text-yellow-300" : ""}>{tracker.perf.fps} FPS</span>}
+        </div>
       </div>
 
       {/* Floating hit markers */}
@@ -162,7 +186,7 @@ export default function Arena({ room, roomReceivedAt, tracker, onShoot, onLeave,
       {/* Hints / banners */}
       {playing && tracker.status === "ready" && !hasTarget && (
         <div className="pointer-events-none absolute inset-x-0 top-[62%] text-center text-xs text-white/80">
-          <span className="rounded bg-black/50 px-2 py-1">Point the camera at your opponent</span>
+          <span className="rounded bg-black/50 px-2 py-1">Point the camera at {target}</span>
         </div>
       )}
       {tracker.status !== "ready" && (
@@ -188,13 +212,48 @@ export default function Arena({ room, roomReceivedAt, tracker, onShoot, onLeave,
         </div>
       )}
 
-      {/* Countdown */}
+      {/* Countdown (before the match and between rounds) */}
       {countdownSecond !== null && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/30">
+          {lastRoundWinner && (
+            <div className="font-orbitron mb-4 text-center">
+              <div className={`neon-text text-2xl font-black ${lastRoundWinner.id === me.id ? "text-green-400" : "text-red-400"}`}>
+                {lastRoundWinner.id === me.id ? `YOU TOOK ROUND ${room.round - 1}` : `${lastRoundWinner.name.toUpperCase()} TOOK ROUND ${room.round - 1}`}
+              </div>
+              <div className="mt-1 text-sm tracking-[0.3em] text-white">ROUND {room.round} · HEALTH RESET</div>
+            </div>
+          )}
           <div key={countdownSecond} className="font-orbitron neon-text animate-countdown text-8xl font-black text-red-400">
             {countdownSecond || "GO"}
           </div>
-          <div className="font-orbitron mt-2 text-sm tracking-[0.3em] text-white">AIM AT YOUR OPPONENT</div>
+          <div className="font-orbitron mt-2 text-sm tracking-[0.3em] text-white">AIM AT {target.toUpperCase()}</div>
+        </div>
+      )}
+
+      {/* First-match tips */}
+      {showTutorial && room.phase === "countdown" && room.round === 1 && (
+        <div className="pointer-events-none absolute inset-x-3 bottom-40 mx-auto max-w-md rounded-lg border border-green-400/40 bg-black/85 p-4 text-sm text-gray-200">
+          <div className="font-orbitron mb-2 text-xs font-bold tracking-widest text-green-400">QUICK TIPS</div>
+          <ol className="list-decimal space-y-1 pl-5">
+            <li>Your health is top left, {practice ? "the dummy's" : "your opponent's"} top right.</li>
+            <li>Put the circle on {target}. It turns <span className="text-red-400">red</span> and names the zone you&apos;ll hit.</li>
+            <li>Tap FIRE. Headshots do the most damage; the ring shows your reload.</li>
+          </ol>
+        </div>
+      )}
+
+      {tracker.perf.slow && playing && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-40 text-center text-[11px] text-yellow-200">
+          <span className="rounded bg-black/60 px-2 py-1">Slow tracking on this device: aim may lag</span>
+        </div>
+      )}
+
+      {/* Phones play upright (iPhone can't lock rotation from a web page). */}
+      {landscape && (
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/90 p-6 text-center">
+          <div className="text-5xl">📱</div>
+          <div className="font-orbitron text-lg font-bold text-green-400">TURN YOUR PHONE UPRIGHT</div>
+          <p className="max-w-xs text-sm text-gray-300">D3ATHSYNC is played in portrait. Rotate your phone to keep aiming.</p>
         </div>
       )}
 
@@ -239,6 +298,19 @@ export default function Arena({ room, roomReceivedAt, tracker, onShoot, onLeave,
       </div>
     </div>
   );
+}
+
+/** True on touch devices held sideways (desktops and laptops are never flagged). */
+function useLandscapeOnTouch() {
+  const [landscape, setLandscape] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(orientation: landscape) and (pointer: coarse) and (max-height: 600px)");
+    const update = () => setLandscape(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return landscape;
 }
 
 function HealthBar({ player, label, color, alignRight }: { player: PlayerView; label: string; color: string; alignRight?: boolean }) {

@@ -5,6 +5,7 @@ import { io, type Socket } from "socket.io-client";
 import { getPlayerId } from "@/lib/identity";
 import type {
   Ack,
+  BestOf,
   ClientPayloads,
   ClientToServerEvents,
   HandshakeAuth,
@@ -18,9 +19,9 @@ import type {
 
 type GameSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 /** Events the server answers with an ack. */
-type RequestEvent = "createRoom" | "joinRoom" | "quickMatch" | "leaveRoom" | "shoot";
+type RequestEvent = "createRoom" | "joinRoom" | "quickMatch" | "leaveRoom" | "shoot" | "latency";
 /** Fire-and-forget events. */
-type SendEvent = "setReady" | "setWeapon" | "rematch";
+type SendEvent = "setReady" | "setWeapon" | "rematch" | "setFormat";
 
 const CONFIGURED_SERVER_URL =
   process.env.NEXT_PUBLIC_SERVER_URL ||
@@ -41,6 +42,7 @@ export interface GameEvents {
 }
 
 const ACK_TIMEOUT_MS = 10000;
+const LATENCY_INTERVAL_MS = 5000;
 
 export function useGameConnection(events: GameEvents) {
   const socketRef = useRef<GameSocket | null>(null);
@@ -52,6 +54,8 @@ export function useGameConnection(events: GameEvents) {
   // undefined = server hasn't told us yet; null = not in a room.
   const [room, setRoom] = useState<RoomView | null | undefined>(undefined);
   const [roomReceivedAt, setRoomReceivedAt] = useState(0);
+  /** Round-trip time to the game server, refreshed every few seconds. */
+  const [latencyMs, setLatencyMs] = useState<number | null>(null);
 
   useEffect(() => {
     const auth: HandshakeAuth = { playerId: getPlayerId() };
@@ -112,6 +116,21 @@ export function useGameConnection(events: GameEvents) {
     socket?.emit(event, payload);
   }, []);
 
+  useEffect(() => {
+    if (status !== "connected") {
+      setLatencyMs(null);
+      return;
+    }
+    const measure = async () => {
+      const started = performance.now();
+      const res = await request("latency", {});
+      if (res.ok) setLatencyMs(Math.round(performance.now() - started));
+    };
+    void measure();
+    const id = setInterval(measure, LATENCY_INTERVAL_MS);
+    return () => clearInterval(id);
+  }, [status, request]);
+
   const actions = {
     createRoom: useCallback((name: string, weapon: WeaponId) => request("createRoom", { name, weapon }), [request]),
     joinRoom: useCallback(
@@ -127,9 +146,10 @@ export function useGameConnection(events: GameEvents) {
     setWeapon: useCallback((weapon: WeaponId) => send("setWeapon", { weapon }), [send]),
     shoot: useCallback((zone: Zone | null, far: boolean) => request("shoot", { zone, far }), [request]),
     rematch: useCallback(() => send("rematch", {}), [send]),
+    setFormat: useCallback((bestOf: BestOf) => send("setFormat", { bestOf }), [send]),
   };
 
-  return { status, connectingSince, room, roomReceivedAt, ...actions };
+  return { status, connectingSince, room, roomReceivedAt, latencyMs, ...actions };
 }
 
 export type GameConnection = ReturnType<typeof useGameConnection>;

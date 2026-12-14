@@ -6,10 +6,15 @@ import Lobby from "@/components/Lobby";
 import Results from "@/components/Results";
 import WaitingRoom from "@/components/WaitingRoom";
 import { useGameConnection } from "@/hooks/useGameConnection";
+import { useInstallPrompt } from "@/hooks/useInstallPrompt";
 import { preloadPoseModel, usePoseTracker } from "@/hooks/usePoseTracker";
+import { usePracticeSession } from "@/hooks/usePracticeSession";
+import { useSettings } from "@/hooks/useSettings";
 import { loadName, loadWeapon, saveName, saveWeapon } from "@/lib/identity";
+import { enterGameMode, exitGameMode, registerServiceWorker } from "@/lib/pwa";
+import { hasSeenTutorial, markTutorialSeen } from "@/lib/settings";
 import { sounds, vibrate } from "@/lib/sound";
-import { type Ack, ROOM_CODE_LENGTH, type WeaponId, ZONE_LABEL } from "@d3athsync/shared";
+import { type Ack, type BestOf, ROOM_CODE_LENGTH, type WeaponId, ZONE_LABEL } from "@d3athsync/shared";
 
 interface Toast {
   id: number;
@@ -24,8 +29,12 @@ export default function Game() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [hurt, setHurt] = useState({ count: 0, text: "" });
   const [incoming, setIncoming] = useState(0);
+  const [showTutorial, setShowTutorial] = useState(false);
   const toastId = useRef(0);
   const youIdRef = useRef<string | null>(null);
+
+  const { settings, update: updateSettings } = useSettings();
+  const install = useInstallPrompt();
 
   const toast = useCallback((text: string) => {
     const id = ++toastId.current;
@@ -47,8 +56,13 @@ export default function Game() {
       setIncoming((n) => n + 1);
     },
   });
-  const { room } = conn;
-  youIdRef.current = room?.youId ?? null;
+  const practice = usePracticeSession();
+
+  // Practice runs locally and takes over the screens while active.
+  const inPractice = practice.room !== null;
+  const game = inPractice ? practice : conn;
+  const room = game.room;
+  youIdRef.current = conn.room?.youId ?? null;
 
   const tracker = usePoseTracker(!!room);
 
@@ -56,8 +70,10 @@ export default function Game() {
   useEffect(() => {
     setName(loadName());
     setWeapon(loadWeapon());
+    setShowTutorial(!hasSeenTutorial());
     const code = new URLSearchParams(window.location.search).get("room");
     if (code) setInviteCode(code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, ROOM_CODE_LENGTH));
+    registerServiceWorker();
     preloadPoseModel();
   }, []);
 
@@ -71,6 +87,19 @@ export default function Game() {
       window.removeEventListener("keydown", unlock);
     };
   }, []);
+
+  // Leave full screen / orientation lock when back in the lobby.
+  useEffect(() => {
+    if (!room) exitGameMode();
+  }, [room]);
+
+  // The first-match tips are shown once, during the first countdown.
+  useEffect(() => {
+    if (showTutorial && room?.phase === "playing") {
+      markTutorialSeen();
+      setShowTutorial(false);
+    }
+  }, [showTutorial, room?.phase]);
 
   const handleResult = useCallback(
     (res: Ack) => {
@@ -104,11 +133,11 @@ export default function Game() {
   // Follow an invite link automatically once connected.
   const autoJoined = useRef(false);
   useEffect(() => {
-    if (!inviteCode || autoJoined.current || conn.status !== "connected" || room !== null) return;
+    if (!inviteCode || autoJoined.current || conn.status !== "connected" || conn.room !== null || inPractice) return;
     autoJoined.current = true;
     void join(inviteCode);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inviteCode, conn.status, room]);
+  }, [inviteCode, conn.status, conn.room, inPractice]);
 
   const changeName = (n: string) => {
     setName(n);
@@ -118,11 +147,19 @@ export default function Game() {
   const changeWeapon = (w: WeaponId) => {
     setWeapon(w);
     saveWeapon(w);
-    conn.setWeapon(w);
+    game.setWeapon(w);
   };
 
+  const ready = (r: boolean) => {
+    // Full screen + portrait lock need a tap, so request them here.
+    if (r) void enterGameMode();
+    game.setReady(r);
+  };
+
+  const setFormat = (bestOf: BestOf) => game.setFormat(bestOf);
+
   const leave = () => {
-    void conn.leaveRoom();
+    void game.leaveRoom();
   };
 
   let screen: React.ReactNode;
@@ -131,38 +168,61 @@ export default function Game() {
       <Lobby
         status={conn.status}
         connectingSince={conn.connectingSince}
+        latencyMs={conn.latencyMs}
         name={name}
         onNameChange={changeName}
         inviteCode={inviteCode}
-        busy={busy || room === undefined}
+        busy={busy || conn.room === undefined}
         onCreate={create}
         onJoin={join}
         onQuickMatch={quickMatch}
+        onPractice={() => practice.start(name, weapon)}
+        install={install}
+        settings={settings}
+        onSettings={updateSettings}
       />
     );
   } else if (room.phase === "waiting") {
-    screen = <WaitingRoom room={room} tracker={tracker} onReady={conn.setReady} onWeapon={changeWeapon} onLeave={leave} onToast={toast} />;
+    screen = (
+      <WaitingRoom
+        room={room}
+        practice={inPractice}
+        tracker={tracker}
+        onReady={ready}
+        onWeapon={changeWeapon}
+        onFormat={setFormat}
+        onLeave={leave}
+        onToast={toast}
+        settings={settings}
+        onSettings={updateSettings}
+      />
+    );
   } else if (room.phase === "countdown" || room.phase === "playing") {
     screen = (
       <Arena
         room={room}
-        roomReceivedAt={conn.roomReceivedAt}
+        practice={inPractice}
+        roomReceivedAt={game.roomReceivedAt}
+        latencyMs={inPractice ? null : conn.latencyMs}
         tracker={tracker}
-        onShoot={conn.shoot}
+        onShoot={game.shoot}
         onLeave={leave}
         hurt={hurt}
         incoming={incoming}
+        showTutorial={showTutorial}
       />
     );
   } else {
-    screen = <Results room={room} onRematch={conn.rematch} onLeave={leave} />;
+    screen = (
+      <Results room={room} practice={inPractice} elapsedMs={practice.elapsedMs} onRematch={game.rematch} onLeave={leave} />
+    );
   }
 
   return (
     <div className="min-h-dvh bg-black text-white">
       <div className="scanlines pointer-events-none fixed inset-0 z-50" aria-hidden />
       {screen}
-      {room && conn.status !== "connected" && (
+      {conn.room && conn.status !== "connected" && (
         <div className="font-orbitron fixed inset-x-0 top-0 z-40 bg-orange-500/90 py-1 text-center text-xs text-black">
           CONNECTION LOST. RECONNECTING…
         </div>

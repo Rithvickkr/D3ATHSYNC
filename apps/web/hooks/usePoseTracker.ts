@@ -10,26 +10,79 @@ import { analyzeShot, type Keypoint, type ShotAnalysis } from "@d3athsync/shared
 
 export type TrackerStatus = "idle" | "starting" | "loading-model" | "ready" | "error";
 export type Facing = "environment" | "user";
+export type TfBackend = "webgl" | "wasm" | "cpu";
+
+export interface TrackerPerf {
+  /** Pose estimates per second (0 until measured). */
+  fps: number;
+  backend: TfBackend | null;
+  /** Too slow to aim well (measured after a short warm-up). */
+  slow: boolean;
+}
 
 const TARGET_FRAME_MS = 66;
 /** Poses older than this are treated as "no target". */
 const MAX_POSE_AGE_MS = 500;
+/** Below this many estimates per second, aiming lags noticeably. */
+const SLOW_FPS = 8;
+const WARMUP_MS = 3000;
+/** Self-hosted model (see public/models/movenet-lightning/README.md). */
+const MODEL_URL = "/models/movenet-lightning/model.json";
+
+/**
+ * True when WebGL runs on the CPU (no GPU, or a blocklisted driver). Browsers
+ * then fall back to SwiftShader/llvmpipe, where tfjs-webgl is far slower than
+ * the WASM backend.
+ */
+function isSoftwareWebGL(): boolean {
+  try {
+    const gl = document.createElement("canvas").getContext("webgl");
+    if (!gl) return true;
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const renderer = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return /swiftshader|llvmpipe|software|basic render/i.test(renderer);
+  } catch {
+    return false;
+  }
+}
 
 let detectorPromise: Promise<PoseDetector> | null = null;
+let activeBackend: TfBackend | null = null;
 
 async function loadDetector(): Promise<PoseDetector> {
   if (!detectorPromise) {
     detectorPromise = (async () => {
       const tf = await import("@tensorflow/tfjs");
-      try {
-        await tf.setBackend("webgl");
-      } catch {
-        await tf.setBackend("cpu");
+      // WebAssembly fallback for devices without usable WebGL: far faster
+      // than the plain-JS CPU backend. Binaries are copied to /tfjs-wasm/
+      // by scripts/copy-tfjs-wasm.mjs.
+      const wasm = await import("@tensorflow/tfjs-backend-wasm");
+      wasm.setWasmPaths("/tfjs-wasm/");
+      activeBackend = null;
+      // Debug/testing: ?tfBackend=wasm (or webgl/cpu) forces one backend.
+      const forced = new URLSearchParams(window.location.search).get("tfBackend");
+      const order: TfBackend[] =
+        forced === "webgl" || forced === "wasm" || forced === "cpu"
+          ? [forced]
+          : isSoftwareWebGL()
+            ? ["wasm", "webgl", "cpu"] // software WebGL is several times slower than WASM
+            : ["webgl", "wasm", "cpu"];
+      for (const backend of order) {
+        try {
+          if (await tf.setBackend(backend)) {
+            await tf.ready();
+            activeBackend = backend;
+            break;
+          }
+        } catch {
+          // try the next one
+        }
       }
-      await tf.ready();
       const poseDetection = await import("@tensorflow-models/pose-detection");
       return poseDetection.createDetector(poseDetection.SupportedModels.MoveNet, {
         modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING,
+        modelUrl: MODEL_URL,
         enableSmoothing: true,
       });
     })().catch((err) => {
@@ -67,6 +120,7 @@ export function usePoseTracker(active: boolean) {
   const [facing, setFacing] = useState<Facing>("environment");
   const [canSwitchCamera, setCanSwitchCamera] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [perf, setPerf] = useState<TrackerPerf>({ fps: 0, backend: null, slow: false });
 
   const detectorRef = useRef<PoseDetector | null>(null);
   const latestRef = useRef<{ keypoints: Keypoint[] | null; at: number }>({ keypoints: null, at: 0 });
@@ -90,10 +144,17 @@ export function usePoseTracker(active: boolean) {
     let cancelled = false;
     let stream: MediaStream | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Performance tracking (exponential moving averages).
+    let inferenceMs = 0;
+    let frameMs = 0;
+    let lastFrameAt = 0;
+    let loopStartedAt = 0;
+    let lastReportAt = 0;
 
     const loop = async () => {
       if (cancelled) return;
       const started = performance.now();
+      if (!loopStartedAt) loopStartedAt = started;
       const detector = detectorRef.current;
       // Some browsers (iOS Safari) pause a video when it's moved in the DOM.
       if (video.paused && video.srcObject) void video.play().catch(() => {});
@@ -105,13 +166,29 @@ export function usePoseTracker(active: boolean) {
         if (video.height !== video.videoHeight) video.height = video.videoHeight;
         try {
           const poses = await detector.estimatePoses(video);
-          latestRef.current = { keypoints: poses[0]?.keypoints ?? null, at: performance.now() };
+          const now = performance.now();
+          latestRef.current = { keypoints: poses[0]?.keypoints ?? null, at: now };
+          const took = now - started;
+          inferenceMs = inferenceMs ? inferenceMs * 0.8 + took * 0.2 : took;
+          if (lastFrameAt) frameMs = frameMs ? frameMs * 0.8 + (now - lastFrameAt) * 0.2 : now - lastFrameAt;
+          lastFrameAt = now;
+          if (now - lastReportAt > 1000 && frameMs) {
+            lastReportAt = now;
+            const fps = Math.round(1000 / frameMs);
+            setPerf({ fps, backend: activeBackend, slow: now - loopStartedAt > WARMUP_MS && fps < SLOW_FPS });
+          }
         } catch {
           // transient (e.g. video resizing); try again next frame
         }
       }
       if (cancelled) return;
-      timer = setTimeout(() => requestAnimationFrame(loop), Math.max(0, TARGET_FRAME_MS - (performance.now() - started)));
+      // On slow devices, leave the main thread some breathing room between
+      // estimates so buttons and the crosshair stay responsive.
+      const breathe = inferenceMs > 60 ? inferenceMs * 0.5 : 0;
+      timer = setTimeout(
+        () => requestAnimationFrame(loop),
+        Math.max(breathe, TARGET_FRAME_MS - (performance.now() - started))
+      );
     };
 
     (async () => {
@@ -175,6 +252,7 @@ export function usePoseTracker(active: boolean) {
       video.srcObject = null;
       latestRef.current = { keypoints: null, at: 0 };
       setStatus("idle");
+      setPerf((p) => ({ ...p, fps: 0, slow: false }));
     };
   }, [active, video, facing, attempt]);
 
@@ -205,7 +283,7 @@ export function usePoseTracker(active: boolean) {
   const switchCamera = useCallback(() => setFacing((f) => (f === "environment" ? "user" : "environment")), []);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
-  return { video, status, error, facing, canSwitchCamera, switchCamera, retry, setView, analyze };
+  return { video, status, error, facing, canSwitchCamera, switchCamera, retry, setView, analyze, perf };
 }
 
 export type PoseTracker = ReturnType<typeof usePoseTracker>;

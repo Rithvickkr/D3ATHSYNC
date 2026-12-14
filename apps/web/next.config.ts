@@ -12,6 +12,15 @@ const nextConfig: NextConfig = {
   turbopack: {
     resolveAlias: { "@mediapipe/pose": mediapipeStub },
   },
+  async headers() {
+    return [
+      // The service worker must always be re-checked so updates roll out.
+      { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }] },
+      // Model weights and wasm binaries never change at a given path.
+      { source: "/models/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
+      { source: "/tfjs-wasm/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=604800" }] },
+    ];
+  },
   webpack(config) {
     config.resolve.alias = { ...config.resolve.alias, "@mediapipe/pose": path.resolve(__dirname, mediapipeStub) };
     return config;

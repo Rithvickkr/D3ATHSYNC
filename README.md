@@ -15,10 +15,18 @@ body or legs, and a real-time server keeps score.
 1. Two players, two devices (phones work best). One player taps **Create Room** and shares the invite: QR code, link or
    5-letter code. The other scans, opens or types it. (Or both tap **Quick Match**.)
 2. Allow camera access. Use the **back camera**, stand **2–6 m apart** in good light, with your opponent's upper body in view.
-3. In the waiting room, pick a weapon and check that green outlines appear on your opponent. Then press **READY**.
+3. In the waiting room, pick a weapon and check that green outlines appear on your opponent. The host picks **best of 3**
+   (default) or a single round. Then press **READY**.
 4. After a 5-second countdown, put the aim circle on your opponent. It turns **red** and names the zone you'll hit. Tap
    **FIRE** (or press Space).
-5. First to bring the other to 0 HP wins. Hit **Rematch** to go again.
+5. Bring your opponent to 0 HP to win the round; health resets between rounds. Win the match, then hit **Rematch** to go again.
+
+**Practice Solo** lets you learn to aim against a training dummy that doesn't shoot back: no opponent or server needed,
+and it works offline. Aim at anyone in view, or switch to the front camera and aim at yourself.
+
+**Install it like an app:** on Android/desktop Chrome tap **Install app** in the lobby; on iPhone use Safari's
+*Share → Add to Home Screen*. The installed app opens full screen, and repeat visits start instantly because the app
+and the tracking model are cached on the device.
 
 ### Weapons
 
@@ -32,7 +40,8 @@ body or legs, and a real-time server keeps score.
 
 - The camera feed fills the screen and the crosshair sits at its centre. The aim circle you see is exactly the area that is
   tested; the same numbers drive both.
-- MoveNet runs continuously (~15 fps). Hit zones are built from the opponent's own body: a head circle from the
+- MoveNet runs continuously (~15 fps) on the GPU (WebGL), or on WebAssembly on devices without a usable GPU; the waiting
+  room shows the tracking speed and warns when a device is too slow. Hit zones are built from the opponent's own body: a head circle from the
   face keypoints, a torso from shoulders and hips, and capsules for arms and legs. They don't depend on where the person
   is in the frame.
 - The device reports which zone (if any) was under the circle. The **server** checks the match is live, enforces the

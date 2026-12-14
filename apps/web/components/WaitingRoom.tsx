@@ -3,19 +3,36 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import CameraView from "./CameraView";
+import SettingsToggles from "./SettingsToggles";
 import type { PoseTracker } from "@/hooks/usePoseTracker";
-import { type RoomView, type ShotAnalysis, WEAPON_ORDER, type WeaponId, WEAPONS } from "@d3athsync/shared";
+import type { Settings } from "@/lib/settings";
+import {
+  BEST_OF_OPTIONS,
+  type BestOf,
+  type RoomView,
+  type ShotAnalysis,
+  WEAPON_ORDER,
+  type WeaponId,
+  WEAPONS,
+} from "@d3athsync/shared";
 
 interface Props {
   room: RoomView;
+  /** Solo practice against the training dummy. */
+  practice: boolean;
   tracker: PoseTracker;
   onReady: (ready: boolean) => void;
   onWeapon: (weapon: WeaponId) => void;
+  onFormat: (bestOf: BestOf) => void;
   onLeave: () => void;
   onToast: (text: string) => void;
+  settings: Settings;
+  onSettings: (patch: Partial<Settings>) => void;
 }
 
-export default function WaitingRoom({ room, tracker, onReady, onWeapon, onLeave, onToast }: Props) {
+const BACKEND_LABEL = { webgl: "GPU", wasm: "WASM", cpu: "CPU" } as const;
+
+export default function WaitingRoom({ room, practice, tracker, onReady, onWeapon, onFormat, onLeave, onToast, settings, onSettings }: Props) {
   const me = room.players.find((p) => p.id === room.youId)!;
   const opponent = room.players.find((p) => p.id !== room.youId);
   const weapon = WEAPONS[me.weapon];
@@ -28,7 +45,8 @@ export default function WaitingRoom({ room, tracker, onReady, onWeapon, onLeave,
   };
 
   let statusText: string;
-  if (!opponent) statusText = room.isPublic ? "Looking for an opponent…" : "Waiting for your friend to join. Share the code below.";
+  if (practice) statusText = "Aim at anyone in view, or switch to the front camera and aim at yourself. Press READY to start.";
+  else if (!opponent) statusText = room.isPublic ? "Looking for an opponent…" : "Waiting for your friend to join. Share the code below.";
   else if (!opponent.connected) statusText = `${opponent.name} lost connection. Waiting for them to come back…`;
   else if (!me.ready) statusText = "Pick a weapon, check your camera, then press READY.";
   else if (!opponent.ready) statusText = `Waiting for ${opponent.name} to get ready…`;
@@ -38,20 +56,32 @@ export default function WaitingRoom({ room, tracker, onReady, onWeapon, onLeave,
     <main className="mx-auto flex min-h-dvh w-full max-w-3xl flex-col gap-4 px-4 py-6 animate-fade-in">
       <header className="flex items-center justify-between gap-3">
         <div>
-          <div className="font-orbitron text-xs tracking-widest text-gray-400">{room.isPublic ? "QUICK MATCH" : "PRIVATE ROOM"}</div>
-          <div className="font-orbitron neon-text text-3xl font-black tracking-[0.25em] text-green-400">{room.code}</div>
+          <div className="font-orbitron text-xs tracking-widest text-gray-400">
+            {practice ? "SOLO TRAINING" : room.isPublic ? "QUICK MATCH" : "PRIVATE ROOM"}
+          </div>
+          <div className="font-orbitron neon-text text-3xl font-black tracking-[0.25em] text-green-400">
+            {practice ? "PRACTICE" : room.code}
+          </div>
         </div>
         <button onClick={onLeave} className="btn btn-red px-4 py-2 text-xs">
           LEAVE
         </button>
       </header>
 
-      {!room.isPublic && !opponent && <InviteCard code={room.code} onToast={onToast} />}
+      {!practice && !room.isPublic && !opponent && <InviteCard code={room.code} onToast={onToast} />}
 
       <section className="grid grid-cols-2 gap-3">
         <PlayerCard name={me.name} you ready={me.ready} connected weaponId={me.weapon} />
         {opponent ? (
-          <PlayerCard name={opponent.name} ready={opponent.ready} connected={opponent.connected} weaponId={opponent.weapon} />
+          practice ? (
+            <div className="panel panel-yellow p-4">
+              <div className="font-orbitron truncate text-sm font-bold text-white">{opponent.name}</div>
+              <div className="mt-1 text-xs text-yellow-300">Doesn&apos;t shoot back</div>
+              <div className="font-orbitron mt-2 text-xs font-bold text-green-400">READY</div>
+            </div>
+          ) : (
+            <PlayerCard name={opponent.name} ready={opponent.ready} connected={opponent.connected} weaponId={opponent.weapon} />
+          )
         ) : (
           <div className="panel panel-yellow flex animate-pulse items-center justify-center p-4 text-center text-xs text-yellow-300">
             WAITING FOR
@@ -63,15 +93,28 @@ export default function WaitingRoom({ room, tracker, onReady, onWeapon, onLeave,
 
       <p className="text-center text-sm text-gray-300">{statusText}</p>
 
+      {!practice && <FormatPicker bestOf={room.bestOf} isHost={me.isHost} disabled={me.ready} onChange={onFormat} />}
+
       <section className="panel p-3">
         <div className="font-orbitron mb-2 flex items-center justify-between text-xs tracking-widest text-gray-400">
           <span>CAMERA CHECK</span>
           {trackingReady && (
             <span className={targetSeen ? "text-green-400" : "text-yellow-400"}>
               {targetSeen ? "● PERSON TRACKED" : "○ NO PERSON IN VIEW"}
+              {tracker.perf.fps > 0 && (
+                <span className="ml-2 text-gray-500">
+                  {tracker.perf.fps} FPS{tracker.perf.backend ? ` · ${BACKEND_LABEL[tracker.perf.backend]}` : ""}
+                </span>
+              )}
             </span>
           )}
         </div>
+        {tracker.perf.slow && (
+          <p className="mb-2 rounded border border-yellow-400/40 bg-yellow-400/10 p-2 text-xs text-yellow-200">
+            Tracking is slow on this device ({tracker.perf.fps} per second), so your aim will lag a little. Closing other apps
+            and tabs helps.
+          </p>
+        )}
         <CameraView tracker={tracker} aimRadius={weapon.aimRadius} onAnalysis={handleAnalysis} className="relative aspect-[3/4] max-h-[45dvh] w-full rounded sm:aspect-video">
           <TrackerOverlay tracker={tracker} />
         </CameraView>
@@ -110,6 +153,8 @@ export default function WaitingRoom({ room, tracker, onReady, onWeapon, onLeave,
         </div>
       </section>
 
+      <SettingsToggles settings={settings} onChange={onSettings} />
+
       <button
         onClick={() => onReady(!me.ready)}
         disabled={!trackingReady && !me.ready}
@@ -118,6 +163,31 @@ export default function WaitingRoom({ room, tracker, onReady, onWeapon, onLeave,
         {me.ready ? "READY ✓ (TAP TO CANCEL)" : trackingReady ? "READY" : "WAITING FOR CAMERA…"}
       </button>
     </main>
+  );
+}
+
+function FormatPicker({ bestOf, isHost, disabled, onChange }: { bestOf: BestOf; isHost: boolean; disabled: boolean; onChange: (b: BestOf) => void }) {
+  return (
+    <section className="flex items-center justify-center gap-2">
+      <span className="font-orbitron text-xs tracking-widest text-gray-400">MATCH</span>
+      {BEST_OF_OPTIONS.map((option) => {
+        const selected = option === bestOf;
+        return (
+          <button
+            key={option}
+            onClick={() => onChange(option)}
+            disabled={!isHost || disabled || selected}
+            aria-pressed={selected}
+            className={`font-orbitron rounded-full border px-3 py-1 text-xs transition ${
+              selected ? "border-green-400 bg-green-400/15 text-green-300" : "border-white/20 text-gray-400"
+            } ${!isHost && !selected ? "opacity-40" : ""}`}
+          >
+            {option === 1 ? "SINGLE ROUND" : `BEST OF ${option}`}
+          </button>
+        );
+      })}
+      {!isHost && <span className="text-[11px] text-gray-500">(host picks)</span>}
+    </section>
   );
 }
 
